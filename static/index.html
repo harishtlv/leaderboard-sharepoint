@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>💡 Idea Leaderboard</title>
+<link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=DM+Sans:wght@300;400;500;600&family=DM+Mono&display=swap" rel="stylesheet" />
+<style>
+  :root {
+    --bg:        #0a0a0f;
+    --surface:   #13131c;
+    --border:    #1e1e2e;
+    --gold:      #f5c842;
+    --silver:    #9ba8b5;
+    --bronze:    #c97c45;
+    --accent:    #5b8cff;
+    --green:     #3ecf8e;
+    --text:      #e8e8f0;
+    --muted:     #5a5a72;
+    --rank1:     #f5c842;
+    --rank2:     #9ba8b5;
+    --rank3:     #c97c45;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'DM Sans', sans-serif;
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  /* Grid background */
+  body::before {
+    content: '';
+    position: fixed; inset: 0;
+    background-image:
+      linear-gradient(rgba(91,140,255,.04) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(91,140,255,.04) 1px, transparent 1px);
+    background-size: 40px 40px;
+    pointer-events: none;
+    z-index: 0;
+  }
+
+  .page { position: relative; z-index: 1; max-width: 1100px; margin: 0 auto; padding: 2rem 1.5rem 4rem; }
+
+  /* ── Header ── */
+  header { text-align: center; margin-bottom: 2.5rem; }
+  .logo { font-family: 'Bebas Neue', sans-serif; font-size: clamp(3rem, 8vw, 6rem);
+    letter-spacing: .04em; line-height: 1;
+    background: linear-gradient(135deg, var(--gold) 0%, var(--accent) 60%, var(--green) 100%);
+    -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text;
+    animation: shimmer 4s ease-in-out infinite; background-size: 200%; }
+  @keyframes shimmer { 0%,100%{background-position:0%} 50%{background-position:100%} }
+  .subtitle { color: var(--muted); font-size: .9rem; letter-spacing: .12em; text-transform: uppercase; margin-top: .4rem; }
+
+  /* ── Stats bar ── */
+  .stats-bar {
+    display: flex; gap: 1rem; margin-bottom: 2rem; flex-wrap: wrap;
+  }
+  .stat-card {
+    flex: 1; min-width: 140px;
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 12px; padding: 1rem 1.25rem;
+    display: flex; flex-direction: column; gap: .25rem;
+  }
+  .stat-label { font-size: .7rem; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+  .stat-value { font-family: 'Bebas Neue', sans-serif; font-size: 2rem; color: var(--gold); line-height: 1; }
+
+  /* ── Week nav ── */
+  .week-nav {
+    display: flex; align-items: center; justify-content: center; gap: 1rem; margin-bottom: 2rem;
+  }
+  .nav-btn {
+    background: var(--surface); border: 1px solid var(--border);
+    color: var(--text); padding: .5rem 1.1rem; border-radius: 8px;
+    cursor: pointer; font-family: 'DM Sans', sans-serif; font-size: .85rem;
+    transition: all .2s;
+  }
+  .nav-btn:hover { border-color: var(--accent); color: var(--accent); }
+  .nav-btn:disabled { opacity: .3; cursor: not-allowed; }
+  .week-label { font-family: 'DM Mono', monospace; font-size: .85rem; color: var(--muted); min-width: 200px; text-align: center; }
+
+  /* ── Boards grid ── */
+  .boards { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; margin-bottom: 2rem; }
+  @media (max-width: 640px) { .boards { grid-template-columns: 1fr; } }
+
+  .board {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 16px; overflow: hidden;
+  }
+  .board-header {
+    padding: 1.1rem 1.5rem;
+    border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; gap: .6rem;
+  }
+  .board-icon { font-size: 1.2rem; }
+  .board-title { font-family: 'Bebas Neue', sans-serif; font-size: 1.3rem; letter-spacing: .05em; }
+
+  /* ── Rank rows ── */
+  .rank-list { padding: .5rem 0; }
+  .rank-row {
+    display: flex; align-items: center; gap: 1rem;
+    padding: .75rem 1.5rem;
+    border-bottom: 1px solid rgba(255,255,255,.03);
+    transition: background .15s;
+    animation: fadeSlide .4s ease both;
+  }
+  .rank-row:last-child { border-bottom: none; }
+  .rank-row:hover { background: rgba(255,255,255,.03); }
+  @keyframes fadeSlide { from{opacity:0;transform:translateY(8px)} to{opacity:1;transform:none} }
+
+  .rank-num {
+    font-family: 'Bebas Neue', sans-serif; font-size: 1.4rem;
+    min-width: 2rem; text-align: center;
+  }
+  .rank-row:nth-child(1) .rank-num { color: var(--rank1); }
+  .rank-row:nth-child(2) .rank-num { color: var(--rank2); }
+  .rank-row:nth-child(3) .rank-num { color: var(--rank3); }
+  .rank-row:nth-child(n+4) .rank-num { color: var(--muted); }
+
+  .rank-medal { font-size: 1.1rem; min-width: 1.4rem; }
+  .rank-name { flex: 1; font-weight: 500; font-size: .95rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rank-count { font-family: 'DM Mono', monospace; font-size: .85rem; color: var(--muted); }
+
+  .bar-wrap { flex: 1; }
+  .bar-bg { background: rgba(255,255,255,.06); border-radius: 4px; height: 5px; overflow: hidden; }
+  .bar-fill { height: 100%; border-radius: 4px; transition: width .6s ease; }
+  .users-board  .bar-fill { background: linear-gradient(90deg, var(--accent), var(--green)); }
+  .accounts-board .bar-fill { background: linear-gradient(90deg, var(--gold), #ff8c42); }
+
+  .empty-state { padding: 2.5rem; text-align: center; color: var(--muted); font-size: .9rem; }
+
+  /* ── Trend chart ── */
+  .trend-section {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 16px; padding: 1.5rem; margin-bottom: 2rem;
+  }
+  .trend-title { font-family: 'Bebas Neue', sans-serif; font-size: 1.3rem; letter-spacing: .05em; margin-bottom: 1.2rem; }
+  .chart { display: flex; align-items: flex-end; gap: .5rem; height: 100px; }
+  .bar-col { flex: 1; display: flex; flex-direction: column; align-items: center; gap: .4rem; }
+  .bar-col-fill {
+    width: 100%; border-radius: 6px 6px 0 0;
+    background: linear-gradient(180deg, var(--accent) 0%, rgba(91,140,255,.4) 100%);
+    min-height: 4px; transition: height .6s ease;
+    position: relative; cursor: pointer;
+  }
+  .bar-col-fill:hover::after {
+    content: attr(data-count);
+    position: absolute; bottom: 105%; left: 50%; transform: translateX(-50%);
+    background: var(--accent); color: #fff;
+    font-size: .7rem; font-family: 'DM Mono', monospace;
+    padding: .2rem .4rem; border-radius: 4px; white-space: nowrap;
+  }
+  .bar-col-label { font-size: .6rem; font-family: 'DM Mono', monospace; color: var(--muted); text-align: center; }
+
+  /* ── Footer controls ── */
+  .footer-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 1rem; }
+  .refresh-btn {
+    background: transparent; border: 1px solid var(--border);
+    color: var(--muted); padding: .5rem 1.2rem; border-radius: 8px;
+    cursor: pointer; font-family: 'DM Sans', sans-serif; font-size: .8rem;
+    transition: all .2s; display: flex; align-items: center; gap: .4rem;
+  }
+  .refresh-btn:hover { border-color: var(--green); color: var(--green); }
+  .refresh-btn.spinning svg { animation: spin .8s linear infinite; }
+  @keyframes spin { to{transform:rotate(360deg)} }
+  .last-sync { font-size: .75rem; font-family: 'DM Mono', monospace; color: var(--muted); }
+
+  .pulse { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--green); margin-right: .4rem;
+    animation: pulse 2s ease infinite; }
+  @keyframes pulse { 0%,100%{opacity:1;transform:scale(1)} 50%{opacity:.4;transform:scale(.7)} }
+
+  .skeleton { background: linear-gradient(90deg, var(--border) 25%, #1a1a28 50%, var(--border) 75%);
+    background-size: 200%; animation: skeleton 1.2s ease infinite; border-radius: 6px; }
+  @keyframes skeleton { 0%{background-position:200%} 100%{background-position:-200%} }
+  .skeleton-row { height: 48px; margin: .4rem 1.5rem; }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <header>
+    <div class="logo">💡 Idea Board</div>
+    <div class="subtitle">Weekly Innovation Leaderboard</div>
+  </header>
+
+  <!-- Stats -->
+  <div class="stats-bar">
+    <div class="stat-card">
+      <div class="stat-label">This Week</div>
+      <div class="stat-value" id="stat-week">—</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">All Time</div>
+      <div class="stat-value" id="stat-total">—</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">Top User</div>
+      <div class="stat-value" id="stat-top-user" style="font-size:1.1rem;padding-top:.4rem">—</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">Top Account</div>
+      <div class="stat-value" id="stat-top-acc" style="font-size:1.1rem;padding-top:.4rem">—</div>
+    </div>
+  </div>
+
+  <!-- Week nav -->
+  <div class="week-nav">
+    <button class="nav-btn" id="btn-prev">◀ Prev</button>
+    <div class="week-label" id="week-label">Loading…</div>
+    <button class="nav-btn" id="btn-next" disabled>Next ▶</button>
+  </div>
+
+  <!-- Leaderboards -->
+  <div class="boards">
+    <div class="board users-board">
+      <div class="board-header">
+        <span class="board-icon">🧑</span>
+        <span class="board-title">Top Idea Contributors</span>
+      </div>
+      <div class="rank-list" id="user-list">
+        <div class="skeleton-row skeleton"></div>
+        <div class="skeleton-row skeleton"></div>
+        <div class="skeleton-row skeleton"></div>
+      </div>
+    </div>
+
+    <div class="board accounts-board">
+      <div class="board-header">
+        <span class="board-icon">🏢</span>
+        <span class="board-title">Top Accounts</span>
+      </div>
+      <div class="rank-list" id="account-list">
+        <div class="skeleton-row skeleton"></div>
+        <div class="skeleton-row skeleton"></div>
+        <div class="skeleton-row skeleton"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Trend -->
+  <div class="trend-section">
+    <div class="trend-title">📈 6-Week Trend</div>
+    <div class="chart" id="trend-chart">
+      <div style="color:var(--muted);font-size:.8rem">Loading…</div>
+    </div>
+  </div>
+
+  <!-- Footer -->
+  <div class="footer-bar">
+    <div class="last-sync"><span class="pulse"></span> Auto-refresh every 5 min &nbsp;|&nbsp; Last sync: <span id="last-sync">—</span></div>
+    <button class="refresh-btn" id="refresh-btn" onclick="manualRefresh()">
+      <svg id="refresh-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <path d="M3 12a9 9 0 0 1 15-6.7L21 8M21 3v5h-5M21 12a9 9 0 0 1-15 6.7L3 16M3 21v-5h5"/>
+      </svg>
+      Refresh Now
+    </button>
+  </div>
+
+</div>
+
+<script>
+  const API = '';   // same origin; change to http://localhost:8000 for dev
+  const MEDALS = ['🥇','🥈','🥉'];
+  let weekOffset = 0;
+  let refreshTimer;
+
+  function fmt(dateStr) {
+    return new Date(dateStr + 'T00:00:00').toLocaleDateString('en-GB', {day:'numeric',month:'short'});
+  }
+
+  function renderList(containerId, items, maxCount) {
+    const el = document.getElementById(containerId);
+    if (!items.length) { el.innerHTML = '<div class="empty-state">No ideas logged this week yet 🌱</div>'; return; }
+    el.innerHTML = items.map((item, i) => {
+      const name  = item.user_name || item.account;
+      const count = item.idea_count;
+      const pct   = maxCount ? (count / maxCount * 100).toFixed(1) : 0;
+      const medal = i < 3 ? MEDALS[i] : '';
+      return `
+        <div class="rank-row" style="animation-delay:${i * 60}ms">
+          <div class="rank-num">${i + 1}</div>
+          <div class="rank-medal">${medal}</div>
+          <div class="rank-name">${name}</div>
+          <div class="bar-wrap">
+            <div class="bar-bg">
+              <div class="bar-fill" style="width:${pct}%"></div>
+            </div>
+          </div>
+          <div class="rank-count">${count} idea${count !== 1 ? 's' : ''}</div>
+        </div>`;
+    }).join('');
+  }
+
+  async function loadLeaderboard() {
+    try {
+      const res  = await fetch(`${API}/api/leaderboard?week_offset=${weekOffset}`);
+      const data = await res.json();
+
+      document.getElementById('week-label').textContent =
+        `${fmt(data.week_start)} — ${fmt(data.week_end)}`;
+
+      const maxUser = data.top_users[0]?.idea_count || 1;
+      const maxAcc  = data.top_accounts[0]?.idea_count || 1;
+      renderList('user-list', data.top_users, maxUser);
+      renderList('account-list', data.top_accounts, maxAcc);
+
+      document.getElementById('stat-week').textContent = data.total_ideas;
+      if (data.top_users[0])    document.getElementById('stat-top-user').textContent = data.top_users[0].user_name;
+      if (data.top_accounts[0]) document.getElementById('stat-top-acc').textContent  = data.top_accounts[0].account;
+    } catch(e) { console.error(e); }
+  }
+
+  async function loadStats() {
+    try {
+      const res  = await fetch(`${API}/api/stats`);
+      const data = await res.json();
+      document.getElementById('stat-total').textContent = data.total_all_time;
+      if (data.last_sync) {
+        const d = new Date(data.last_sync);
+        document.getElementById('last-sync').textContent = d.toLocaleTimeString();
+      }
+    } catch(e) {}
+  }
+
+  async function loadTrend() {
+    try {
+      const res  = await fetch(`${API}/api/trend?weeks=6`);
+      const data = await res.json();
+      const max  = Math.max(...data.map(d => d.count), 1);
+      const chart = document.getElementById('trend-chart');
+      chart.innerHTML = data.map(d => {
+        const h = Math.max((d.count / max) * 90, d.count > 0 ? 8 : 4);
+        const label = new Date(d.week_start + 'T00:00:00')
+          .toLocaleDateString('en-GB', {day:'numeric',month:'short'});
+        return `<div class="bar-col">
+          <div class="bar-col-fill" style="height:${h}px" data-count="${d.count}"></div>
+          <div class="bar-col-label">${label}</div>
+        </div>`;
+      }).join('');
+    } catch(e) {}
+  }
+
+  async function manualRefresh() {
+    const btn = document.getElementById('refresh-btn');
+    btn.classList.add('spinning');
+    btn.disabled = true;
+    await fetch(`${API}/api/refresh`, { method: 'POST' });
+    await Promise.all([loadLeaderboard(), loadStats(), loadTrend()]);
+    btn.classList.remove('spinning');
+    btn.disabled = false;
+  }
+
+  function loadAll() {
+    loadLeaderboard();
+    loadStats();
+    loadTrend();
+  }
+
+  document.getElementById('btn-prev').addEventListener('click', () => {
+    weekOffset--;
+    document.getElementById('btn-next').disabled = false;
+    loadLeaderboard();
+  });
+
+  document.getElementById('btn-next').addEventListener('click', () => {
+    weekOffset++;
+    if (weekOffset >= 0) { weekOffset = 0; document.getElementById('btn-next').disabled = true; }
+    loadLeaderboard();
+  });
+
+  // Initial load + auto-refresh every 5 min
+  loadAll();
+  setInterval(loadAll, 5 * 60 * 1000);
+</script>
+</body>
+</html>
