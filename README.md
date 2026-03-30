@@ -28,9 +28,9 @@ Relative paths are resolved from the project root.
 ## Docker Compose
 
 1. Copy `.env.example` to `.env` if you want to override defaults.
-2. Make sure the host folders exist:
-   - `./data`
-   - `./excel_drop`
+2. Make sure the host folders in `.env` exist. With the Linux example values, create:
+   - `/srv/idea-leaderboard/data`
+   - `/srv/idea-leaderboard/excel_drop`
 3. Start the backend:
 
 ```bash
@@ -45,17 +45,19 @@ Default container mapping:
 - database inside container: `/app/data/leaderboard.db`
 - Excel drop folder inside container: `/app/excel_drop`
 
-Recommended Windows host folders:
+Recommended Linux host folders:
 
-- `C:\idea-leaderboard\data`
-- `C:\idea-leaderboard\excel_drop`
+- `/srv/idea-leaderboard/data`
+- `/srv/idea-leaderboard/excel_drop`
 
 If you want those exact locations, set them in `.env`:
 
 ```bash
-HOST_DATA_DIR=C:/idea-leaderboard/data
-HOST_EXCEL_DROP_DIR=C:/idea-leaderboard/excel_drop
+HOST_DATA_DIR=/srv/idea-leaderboard/data
+HOST_EXCEL_DROP_DIR=/srv/idea-leaderboard/excel_drop
 ```
+
+On Linux, make sure the host directories exist before starting Compose and that the process writing Excel files and the Docker runtime can both access them.
 
 ## Excel Drop Folder Workflow
 
@@ -80,16 +82,17 @@ Required mapped fields are `form_id`, `user_name`, `account`, and `submitted_at`
 
 ## Power Automate Notes
 
-For a Windows-hosted Docker deployment, a Power Automate cloud flow usually cannot write directly into a private server filesystem path. The practical setup is:
+For a Linux-hosted Docker deployment, the practical setup is:
 
-1. Expose a Windows folder or network share through a supported connector or on-premises data gateway.
-2. Have the cloud flow save the Excel file into that host folder.
+1. Have Power Automate or an intermediate process upload the workbook over SFTP into the Linux host folder.
+2. Save the Excel file into the host folder exposed at `HOST_EXCEL_DROP_DIR`.
 3. Bind-mount the same host folder into the backend container as `EXCEL_DROP_FOLDER`.
 
 Challenges to expect:
 
-- The gateway/connector account must have write permission to the host share.
+- The SFTP user must have write permission to the Linux host folder.
 - Docker must also be allowed to read the same folder.
+- File ownership and permissions must let the container process read uploaded files after transfer.
 - If the flow writes the `.xlsx` slowly, the backend may try to read it before the file is complete. `MIN_FILE_AGE_SECONDS` reduces this risk by delaying processing of very recent files.
 - If the file source becomes unreliable, a backend upload endpoint or cloud storage pull is usually more robust than direct filesystem drops.
 
