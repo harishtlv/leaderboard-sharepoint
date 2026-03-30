@@ -2,23 +2,38 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
+import os
 import sqlite3
 import threading
 import time
 import logging
+from pathlib import Path
 from datetime import datetime, timedelta
 from contextlib import contextmanager
-
-# ── Optional SharePoint import ──────────────────────────────────────────────
-# Uncomment when Office365-REST-Python-Client is installed
-# from office365.sharepoint.client_context import ClientContext
-# from office365.sharepoint.files.file import File
-# from office365.runtime.auth.user_credential import UserCredential
-# import pandas as pd
-# from io import BytesIO
+import pandas as pd
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
+
+BASE_DIR = Path(__file__).resolve().parent
+
+
+def get_path_env(name: str, default: Path) -> Path:
+    value = os.getenv(name)
+    if not value:
+        return default
+    path = Path(value).expanduser()
+    return path if path.is_absolute() else (BASE_DIR / path).resolve()
+
+
+def get_int_env(name: str, default: int) -> int:
+    value = os.getenv(name)
+    if value is None:
+        return default
+    try:
+        return int(value)
+    except ValueError as exc:
+        raise ValueError(f"{name} must be an integer, got {value!r}") from exc
 
 app = FastAPI(title="Idea Leaderboard API")
 
@@ -30,18 +45,23 @@ app.add_middleware(
 )
 
 # ── Config ───────────────────────────────────────────────────────────────────
-DB_PATH = "leaderboard.db"
-POLL_INTERVAL = 300  # seconds (5 minutes)
-
-# SharePoint config — fill these in
-SP_SITE_URL  = "https://yourcompany.sharepoint.com/sites/yoursite"
-SP_FILE_URL  = "/sites/yoursite/Shared Documents/Ideas.xlsx"
-SP_USERNAME  = "you@company.com"
-SP_PASSWORD  = "your_password"
+DB_PATH = get_path_env("DB_PATH", BASE_DIR / "leaderboard.db")
+POLL_INTERVAL = get_int_env("POLL_INTERVAL", 3600)  # seconds (1 hour)
+EXCEL_DROP_FOLDER = get_path_env("EXCEL_DROP_FOLDER", BASE_DIR / "excel_drop")
+EXCEL_FILE_GLOB = os.getenv("EXCEL_FILE_GLOB", "*.xlsx")
+MIN_FILE_AGE_SECONDS = get_int_env("MIN_FILE_AGE_SECONDS", 120)
+EXCEL_COLUMN_MAP = {
+    "ID": "form_id",
+    "Name": "user_name",
+    "Account Name": "account",
+    "Your Idea": "idea_text",
+    "Completion time": "submitted_at",
+}
 
 # ── Database ─────────────────────────────────────────────────────────────────
 @contextmanager
 def get_db():
+    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     try:
@@ -68,68 +88,146 @@ def init_db():
         conn.commit()
     logger.info("Database ready.")
 
-# ── SharePoint poller ────────────────────────────────────────────────────────
-def fetch_from_sharepoint():
+def get_excel_files(folder: Path) -> list[Path]:
+    if not folder.exists():
+        logger.warning("Excel drop folder does not exist: %s", folder.resolve())
+        return []
+
+    files = [path for path in folder.glob(EXCEL_FILE_GLOB) if path.is_file()]
+    if not files:
+        logger.info("No Excel files found in %s", folder.resolve())
+        return []
+
+    return sorted(files, key=lambda path: path.stat().st_mtime, reverse=True)
+
+
+def normalize_ideas_dataframe(df: pd.DataFrame) -> pd.DataFrame:
+    df = df.dropna(how="all").rename(columns=EXCEL_COLUMN_MAP)
+
+    required_columns = {"form_id", "user_name", "account", "submitted_at"}
+    missing_columns = required_columns - set(df.columns)
+    if missing_columns:
+        missing_list = ", ".join(sorted(missing_columns))
+        raise ValueError(f"Excel file is missing required columns: {missing_list}")
+
+    if "idea_text" not in df.columns:
+        df["idea_text"] = None
+
+    df = df[["form_id", "user_name", "account", "idea_text", "submitted_at"]].copy()
+    df = df.drop_duplicates(subset=["form_id"], keep="last")
+    df["form_id"] = df["form_id"].astype("string").str.strip()
+    df["user_name"] = df["user_name"].astype("string").str.strip()
+    df["account"] = df["account"].astype("string").str.strip()
+    df["idea_text"] = df["idea_text"].astype("string").str.strip()
+
+    submitted = pd.to_datetime(df["submitted_at"], errors="coerce")
+    df["submitted_at"] = submitted.dt.strftime("%Y-%m-%dT%H:%M:%S")
+
+    df = df.replace({"<NA>": None, "nan": None, "NaT": None})
+    df = df.dropna(subset=["form_id", "user_name", "account", "submitted_at"])
+    df = df[df["form_id"] != ""]
+    df = df[df["user_name"] != ""]
+    df = df[df["account"] != ""]
+    return df
+
+
+def fetch_from_sharepoint(raise_on_failure: bool = False):
     """
-    Reads the Forms Excel from SharePoint and upserts new rows into SQLite.
-    Replace the demo block below with the real SharePoint call.
+    Reads the newest valid Forms Excel file from the drop folder and inserts unseen rows.
+    The function name is kept for compatibility with the rest of the app.
     """
-    try:
-        # ── DEMO: inject fake data so the app works without SharePoint ──
-        import random, uuid
-        users    = ["Alice", "Bob", "Carol", "Dave", "Eve"]
-        accounts = ["Acme Corp", "Globex", "Initech", "Umbrella"]
-        with get_db() as conn:
-            for _ in range(random.randint(0, 3)):
-                fake_id = str(uuid.uuid4())
-                submitted = datetime.now() - timedelta(days=random.randint(0, 6))
-                try:
-                    conn.execute(
+    files = get_excel_files(EXCEL_DROP_FOLDER)
+    if not files:
+        return {
+            "status": "no_file",
+            "processed_file": None,
+            "rows_read": 0,
+            "rows_inserted": 0,
+        }
+
+    errors: list[str] = []
+    skipped_recent: list[str] = []
+    now_ts = time.time()
+    for excel_file in files:
+        file_age = now_ts - excel_file.stat().st_mtime
+        if file_age < MIN_FILE_AGE_SECONDS:
+            skipped_recent.append(excel_file.name)
+            logger.info(
+                "Skipping %s because it was modified %.1f seconds ago; waiting for minimum age of %s seconds.",
+                excel_file.name,
+                file_age,
+                MIN_FILE_AGE_SECONDS,
+            )
+            continue
+
+        try:
+            df = normalize_ideas_dataframe(pd.read_excel(excel_file))
+
+            inserted = 0
+            with get_db() as conn:
+                for row in df.to_dict(orient="records"):
+                    cursor = conn.execute(
                         """INSERT OR IGNORE INTO ideas
                            (form_id, user_name, account, idea_text, submitted_at)
-                           VALUES (?, ?, ?, ?, ?)""",
-                        (fake_id,
-                         random.choice(users),
-                         random.choice(accounts),
-                         "Demo idea",
-                         submitted.isoformat())
+                           VALUES (:form_id, :user_name, :account, :idea_text, :submitted_at)""",
+                        row,
                     )
-                except Exception:
-                    pass
-            conn.commit()
-        logger.info("Demo data refreshed.")
-        return
+                    inserted += cursor.rowcount
+                conn.commit()
 
-        # ── REAL SharePoint block (uncomment when ready) ─────────────────
-        # ctx = ClientContext(SP_SITE_URL).with_credentials(
-        #     UserCredential(SP_USERNAME, SP_PASSWORD)
-        # )
-        # response = File.open_binary(ctx, SP_FILE_URL)
-        # df = pd.read_excel(BytesIO(response.content)).dropna(how="all")
-        #
-        # # Adjust column names to match your actual Forms questions:
-        # df = df.rename(columns={
-        #     "ID":               "form_id",
-        #     "Name":             "user_name",       # or the question text
-        #     "Account Name":     "account",
-        #     "Your Idea":        "idea_text",
-        #     "Completion time":  "submitted_at",
-        # })
-        #
-        # with get_db() as conn:
-        #     for _, row in df.iterrows():
-        #         conn.execute(
-        #             """INSERT OR IGNORE INTO ideas
-        #                (form_id, user_name, account, idea_text, submitted_at)
-        #                VALUES (:form_id, :user_name, :account,
-        #                        :idea_text, :submitted_at)""",
-        #             dict(row)
-        #         )
-        #     conn.commit()
-        # logger.info(f"Synced {len(df)} rows from SharePoint.")
+            if errors:
+                logger.warning(
+                    "Processed fallback workbook %s after skipping newer invalid files: %s",
+                    excel_file.name,
+                    " | ".join(errors),
+                )
 
-    except Exception as e:
-        logger.error(f"Poller error: {e}")
+            logger.info(
+                "Processed %s: %s rows read, %s new rows inserted.",
+                excel_file.name,
+                len(df),
+                inserted,
+            )
+            return {
+                "status": "ok",
+                "processed_file": excel_file.name,
+                "rows_read": len(df),
+                "rows_inserted": inserted,
+            }
+        except Exception as exc:
+            message = f"{excel_file.name}: {exc}"
+            errors.append(message)
+            logger.error("Workbook import failed for %s: %s", excel_file.name, exc)
+
+    if skipped_recent and not errors:
+        detail = (
+            f"No eligible Excel files are old enough to process yet. "
+            f"Minimum file age is {MIN_FILE_AGE_SECONDS} seconds."
+        )
+        if raise_on_failure:
+            raise ValueError(detail)
+        logger.info("%s Skipped: %s", detail, ", ".join(skipped_recent))
+        return {
+            "status": "waiting_for_file_age",
+            "processed_file": None,
+            "rows_read": 0,
+            "rows_inserted": 0,
+            "error": detail,
+        }
+
+    detail = "All matching Excel files failed to import."
+    if errors:
+        detail = f"{detail} {errors[0]}"
+    if raise_on_failure:
+        raise ValueError(detail)
+    logger.error("Poller error: %s", detail)
+    return {
+        "status": "error",
+        "processed_file": None,
+        "rows_read": 0,
+        "rows_inserted": 0,
+        "error": detail,
+    }
 
 def poll_loop():
     while True:
@@ -208,15 +306,30 @@ def get_trend(weeks: int = 6):
 
 @app.post("/api/refresh")
 def manual_refresh():
-    fetch_from_sharepoint()
-    return {"status": "ok", "refreshed_at": datetime.now().isoformat()}
+    try:
+        result = fetch_from_sharepoint(raise_on_failure=True)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    if result["status"] == "no_file":
+        raise HTTPException(status_code=404, detail="No Excel files found to refresh.")
+    if result["status"] == "waiting_for_file_age":
+        raise HTTPException(status_code=409, detail=result["error"])
+
+    return {
+        "status": "ok",
+        "refreshed_at": datetime.now().isoformat(),
+        "processed_file": result["processed_file"],
+        "rows_read": result["rows_read"],
+        "rows_inserted": result["rows_inserted"],
+    }
 
 # ── Serve frontend ────────────────────────────────────────────────────────────
-app.mount("/static", StaticFiles(directory="static"), name="static")
+app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
 
 @app.get("/")
 def serve_frontend():
-    return FileResponse("static/index.html")
+    return FileResponse(BASE_DIR / "static" / "index.html")
 
 # ── Startup ───────────────────────────────────────────────────────────────────
 @app.on_event("startup")

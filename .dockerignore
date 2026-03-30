@@ -1,0 +1,10 @@
+.git
+__pycache__
+*.pyc
+*.pyo
+*.pyd
+.Python
+env_lb
+data
+excel_drop
+leaderboard.db

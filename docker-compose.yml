@@ -1,0 +1,17 @@
+services:
+  backend:
+    build:
+      context: .
+    container_name: idea-leaderboard-backend
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      DB_PATH: /app/data/leaderboard.db
+      EXCEL_DROP_FOLDER: /app/excel_drop
+      POLL_INTERVAL: ${POLL_INTERVAL:-3600}
+      EXCEL_FILE_GLOB: ${EXCEL_FILE_GLOB:-*.xlsx}
+      MIN_FILE_AGE_SECONDS: ${MIN_FILE_AGE_SECONDS:-120}
+    volumes:
+      - ${HOST_DATA_DIR:-./data}:/app/data
+      - ${HOST_EXCEL_DROP_DIR:-./excel_drop}:/app/excel_drop

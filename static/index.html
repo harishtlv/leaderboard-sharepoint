@@ -168,6 +168,9 @@
   .refresh-btn.spinning svg { animation: spin .8s linear infinite; }
   @keyframes spin { to{transform:rotate(360deg)} }
   .last-sync { font-size: .75rem; font-family: 'DM Mono', monospace; color: var(--muted); }
+  .status-note { font-size: .75rem; font-family: 'DM Mono', monospace; color: var(--muted); min-height: 1.1rem; }
+  .status-note.success { color: var(--green); }
+  .status-note.error { color: #ff8f8f; }
 
   .pulse { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--green); margin-right: .4rem;
     animation: pulse 2s ease infinite; }
@@ -251,7 +254,10 @@
 
   <!-- Footer -->
   <div class="footer-bar">
-    <div class="last-sync"><span class="pulse"></span> Auto-refresh every 5 min &nbsp;|&nbsp; Last sync: <span id="last-sync">—</span></div>
+    <div>
+      <div class="last-sync"><span class="pulse"></span> Auto-refresh every 5 min &nbsp;|&nbsp; Last sync: <span id="last-sync">—</span></div>
+      <div class="status-note" id="status-note"></div>
+    </div>
     <button class="refresh-btn" id="refresh-btn" onclick="manualRefresh()">
       <svg id="refresh-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
         <path d="M3 12a9 9 0 0 1 15-6.7L21 8M21 3v5h-5M21 12a9 9 0 0 1-15 6.7L3 16M3 21v-5h5"/>
@@ -266,10 +272,15 @@
   const API = '';   // same origin; change to http://localhost:8000 for dev
   const MEDALS = ['🥇','🥈','🥉'];
   let weekOffset = 0;
-  let refreshTimer;
 
   function fmt(dateStr) {
     return new Date(dateStr + 'T00:00:00').toLocaleDateString('en-GB', {day:'numeric',month:'short'});
+  }
+
+  function setStatus(message = '', type = '') {
+    const el = document.getElementById('status-note');
+    el.textContent = message;
+    el.className = `status-note${type ? ` ${type}` : ''}`;
   }
 
   function renderList(containerId, items, maxCount) {
@@ -296,68 +307,83 @@
   }
 
   async function loadLeaderboard() {
-    try {
-      const res  = await fetch(`${API}/api/leaderboard?week_offset=${weekOffset}`);
-      const data = await res.json();
+    const res = await fetch(`${API}/api/leaderboard?week_offset=${weekOffset}`);
+    if (!res.ok) throw new Error('Failed to load leaderboard');
 
-      document.getElementById('week-label').textContent =
-        `${fmt(data.week_start)} — ${fmt(data.week_end)}`;
+    const data = await res.json();
+    document.getElementById('week-label').textContent =
+      `${fmt(data.week_start)} — ${fmt(data.week_end)}`;
 
-      const maxUser = data.top_users[0]?.idea_count || 1;
-      const maxAcc  = data.top_accounts[0]?.idea_count || 1;
-      renderList('user-list', data.top_users, maxUser);
-      renderList('account-list', data.top_accounts, maxAcc);
+    const maxUser = data.top_users[0]?.idea_count || 1;
+    const maxAcc  = data.top_accounts[0]?.idea_count || 1;
+    renderList('user-list', data.top_users, maxUser);
+    renderList('account-list', data.top_accounts, maxAcc);
 
-      document.getElementById('stat-week').textContent = data.total_ideas;
-      if (data.top_users[0])    document.getElementById('stat-top-user').textContent = data.top_users[0].user_name;
-      if (data.top_accounts[0]) document.getElementById('stat-top-acc').textContent  = data.top_accounts[0].account;
-    } catch(e) { console.error(e); }
+    document.getElementById('stat-week').textContent = data.total_ideas;
+    document.getElementById('stat-top-user').textContent = data.top_users[0]?.user_name || '—';
+    document.getElementById('stat-top-acc').textContent = data.top_accounts[0]?.account || '—';
   }
 
   async function loadStats() {
-    try {
-      const res  = await fetch(`${API}/api/stats`);
-      const data = await res.json();
-      document.getElementById('stat-total').textContent = data.total_all_time;
-      if (data.last_sync) {
-        const d = new Date(data.last_sync);
-        document.getElementById('last-sync').textContent = d.toLocaleTimeString();
-      }
-    } catch(e) {}
+    const res = await fetch(`${API}/api/stats`);
+    if (!res.ok) throw new Error('Failed to load stats');
+
+    const data = await res.json();
+    document.getElementById('stat-total').textContent = data.total_all_time;
+    document.getElementById('last-sync').textContent = data.last_sync
+      ? new Date(data.last_sync).toLocaleTimeString()
+      : '—';
   }
 
   async function loadTrend() {
-    try {
-      const res  = await fetch(`${API}/api/trend?weeks=6`);
-      const data = await res.json();
-      const max  = Math.max(...data.map(d => d.count), 1);
-      const chart = document.getElementById('trend-chart');
-      chart.innerHTML = data.map(d => {
-        const h = Math.max((d.count / max) * 90, d.count > 0 ? 8 : 4);
-        const label = new Date(d.week_start + 'T00:00:00')
-          .toLocaleDateString('en-GB', {day:'numeric',month:'short'});
-        return `<div class="bar-col">
-          <div class="bar-col-fill" style="height:${h}px" data-count="${d.count}"></div>
-          <div class="bar-col-label">${label}</div>
-        </div>`;
-      }).join('');
-    } catch(e) {}
+    const res = await fetch(`${API}/api/trend?weeks=6`);
+    if (!res.ok) throw new Error('Failed to load trend');
+
+    const data = await res.json();
+    const max  = Math.max(...data.map(d => d.count), 1);
+    const chart = document.getElementById('trend-chart');
+    chart.innerHTML = data.map(d => {
+      const h = Math.max((d.count / max) * 90, d.count > 0 ? 8 : 4);
+      const label = new Date(d.week_start + 'T00:00:00')
+        .toLocaleDateString('en-GB', {day:'numeric',month:'short'});
+      return `<div class="bar-col">
+        <div class="bar-col-fill" style="height:${h}px" data-count="${d.count}"></div>
+        <div class="bar-col-label">${label}</div>
+      </div>`;
+    }).join('');
   }
 
   async function manualRefresh() {
     const btn = document.getElementById('refresh-btn');
     btn.classList.add('spinning');
     btn.disabled = true;
-    await fetch(`${API}/api/refresh`, { method: 'POST' });
-    await Promise.all([loadLeaderboard(), loadStats(), loadTrend()]);
-    btn.classList.remove('spinning');
-    btn.disabled = false;
+    setStatus('');
+
+    try {
+      const res = await fetch(`${API}/api/refresh`, { method: 'POST' });
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(payload.detail || 'Refresh failed');
+      }
+
+      await loadAll();
+      setStatus(`Refresh succeeded: ${payload.processed_file}`, 'success');
+    } catch (e) {
+      console.error(e);
+      setStatus(`Refresh failed. Showing last loaded data. ${e.message}`, 'error');
+    } finally {
+      btn.classList.remove('spinning');
+      btn.disabled = false;
+    }
   }
 
-  function loadAll() {
-    loadLeaderboard();
-    loadStats();
-    loadTrend();
+  async function loadAll() {
+    try {
+      await Promise.all([loadLeaderboard(), loadStats(), loadTrend()]);
+    } catch (e) {
+      console.error(e);
+      setStatus('Could not refresh dashboard data. Showing last loaded data.', 'error');
+    }
   }
 
   document.getElementById('btn-prev').addEventListener('click', () => {
